@@ -1,4 +1,7 @@
 #!/bin/bash
+set -e
+cd "$(dirname "$0")"
+
 echo ""
 echo " ╔═══════════════════════════════════════╗"
 echo " ║   IndiGo Canary Live Dashboard        ║"
@@ -14,16 +17,28 @@ fi
 echo " Node.js: $(node --version)"
 echo ""
 
+# Ensure .env exists
+if [ ! -f "proxy/.env" ]; then
+  if [ -f "proxy/.env.example" ]; then
+    cp proxy/.env.example proxy/.env
+    echo " Created proxy/.env from .env.example — fill in credentials, then re-run."
+    echo ""
+  else
+    echo " ERROR: proxy/.env missing. Create it from proxy/.env.example"
+    exit 1
+  fi
+fi
+
 # Install deps if missing
 if [ ! -d "proxy/node_modules" ]; then
   echo " Installing dependencies (first time only)..."
-  cd proxy && npm install --silent && cd ..
+  (cd proxy && npm install)
   echo " Done."
   echo ""
 fi
 
 # Open dashboard after 3 seconds
-(sleep 3 && open dashboard/index.html 2>/dev/null || xdg-open dashboard/index.html 2>/dev/null) &
+(sleep 3 && open "dashboard/index.html" 2>/dev/null || xdg-open "dashboard/index.html" 2>/dev/null) &
 
 echo " Starting proxy on http://localhost:4000 ..."
 echo " Dashboard will open in 3 seconds."

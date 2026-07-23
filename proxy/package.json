@@ -11,6 +11,6 @@
     "axios": "^1.6.0",
     "node-cache": "^5.1.2",
     "dotenv": "^16.3.1",
-    "edgegrid": "^3.0.11"
+    "edgegrid": "^3.0.8"
   }
 }
