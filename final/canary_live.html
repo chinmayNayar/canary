@@ -899,155 +899,225 @@ setTimeout(()=>{litN.add('www');litN.add('akamai');},300);
 </script>
 
 <!-- ═══════════════════════════════════════════════════════════════════
-     LIVE DATA CLIENT
-     Polls the proxy at /api/live every 60 s.
-     Drives: pct sliders, node health colours, info card stats.
-     Set PROXY_URL to wherever you deploy the proxy server.
+     LIVE DATA CLIENT  —  IndiGo Canary Dashboard
+     Proxy: http://localhost:4000
+     Polls /api/live every 60 s.
+     Press L to force immediate re-poll.
+     Press D to open the discovery panel (find GTM domain/prop names).
      ═══════════════════════════════════════════════════════════════════ -->
+<style>
+/* ── Live status badge override ── */
+.status { cursor: default; }
+/* ── Discovery panel ── */
+#disc-panel {
+  position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);
+  width:580px;max-height:80vh;overflow-y:auto;z-index:100;
+  background:rgba(4,7,16,.98);border:1px solid rgba(59,130,246,.35);
+  border-radius:14px;padding:22px 24px;display:none;
+  font-family:'JetBrains Mono',monospace;font-size:11px;color:#94a3b8;
+  box-shadow:0 0 60px rgba(59,130,246,.15);
+}
+#disc-panel.on{display:block}
+#disc-panel h2{font-size:13px;color:#e2e8f0;margin-bottom:14px;font-family:'Inter',sans-serif}
+#disc-panel h3{font-size:10px;color:#3b82f6;letter-spacing:1px;text-transform:uppercase;margin:14px 0 6px}
+#disc-panel pre{background:#060a14;border:1px solid #0f1e30;border-radius:6px;padding:10px;
+  white-space:pre-wrap;word-break:break-all;font-size:10px;color:#67e8f9;max-height:200px;overflow-y:auto}
+#disc-panel .disc-btn{padding:6px 14px;border-radius:6px;border:1px solid rgba(59,130,246,.3);
+  background:rgba(59,130,246,.08);color:#93c5fd;cursor:pointer;font-size:10px;margin-right:6px;margin-bottom:6px;
+  font-family:'JetBrains Mono',monospace}
+#disc-panel .disc-btn:hover{background:rgba(59,130,246,.2)}
+#disc-input{width:100%;background:#060a14;border:1px solid #1e3a5f;border-radius:6px;
+  padding:6px 10px;color:#93c5fd;font-family:'JetBrains Mono',monospace;font-size:10px;margin-bottom:6px}
+#disc-close{float:right;background:none;border:none;color:#475569;font-size:18px;cursor:pointer;line-height:1}
+#disc-close:hover{color:#f1f5f9}
+/* ── Health ring colours ── */
+.live-ok   { /* green ring via canvas */ }
+.live-warn { /* amber ring via canvas */ }
+.live-err  { /* red ring via canvas */  }
+</style>
+
+<!-- Discovery Panel (press D) -->
+<div id="disc-panel">
+  <button id="disc-close" onclick="document.getElementById('disc-panel').classList.remove('on')">×</button>
+  <h2>🔍 Akamai Discovery — find your GTM domain & property names</h2>
+
+  <h3>1. Verify credentials</h3>
+  <button class="disc-btn" onclick="discFetch('/api/verify-akamai','disc-auth-out')">Verify Akamai Auth</button>
+  <pre id="disc-auth-out">click button above →</pre>
+
+  <h3>2. List GTM domains (find your domain name)</h3>
+  <button class="disc-btn" onclick="discFetch('/api/discover/gtm-domains','disc-domains-out')">List GTM Domains</button>
+  <pre id="disc-domains-out">click button above →</pre>
+
+  <h3>3. List GTM properties in a domain</h3>
+  <input id="disc-domain-input" class="disc-input" placeholder="Paste domain name from step 2 (e.g. indigo.akadns.net)"/>
+  <button class="disc-btn" onclick="discProps()">List Properties</button>
+  <pre id="disc-props-out">fill domain above →</pre>
+
+  <h3>4. List CP codes</h3>
+  <button class="disc-btn" onclick="discFetch('/api/discover/cp-codes','disc-cp-out')">List CP Codes</button>
+  <pre id="disc-cp-out">click button above →</pre>
+
+  <h3>→ Copy values into proxy/.env then restart the proxy</h3>
+  <pre style="color:#f59e0b">AKAMAI_GTM_DOMAIN=&lt;domain from step 2&gt;
+AKAMAI_GTM_PROP_AEM=&lt;AEM LB property from step 3&gt;
+AKAMAI_GTM_PROP_SKY=&lt;SkyPlus LB property from step 3&gt;
+AKAMAI_GTM_PROP_CAN=&lt;Canary LB property from step 3&gt;
+AKAMAI_CP_CODE_PROD=&lt;prod CP code from step 4&gt;
+AKAMAI_CP_CODE_CANARY=&lt;canary CP code from step 4&gt;</pre>
+</div>
+
 <script>
-(function(){
+(function () {
   'use strict';
 
-  // ── CONFIG ──────────────────────────────────────────────────────────
-  // Change this to your proxy URL before deploying
-  const PROXY_URL   = 'http://localhost:4000';
-  const POLL_MS     = 60_000;
-  const ENABLED     = true;   // set false to run fully offline / demo mode
+  const PROXY   = 'http://localhost:4000';
+  const POLL_MS = 60_000;
 
-  if (!ENABLED) return;
+  // ── discovery helpers ──────────────────────────────────────────────
+  window.discFetch = async function (path, outId) {
+    const el = document.getElementById(outId);
+    el.textContent = 'loading...';
+    try {
+      const r = await fetch(PROXY + path);
+      const j = await r.json();
+      el.textContent = JSON.stringify(j, null, 2);
+    } catch (e) {
+      el.textContent = 'ERROR: ' + e.message;
+    }
+  };
+  window.discProps = async function () {
+    const dom = document.getElementById('disc-domain-input').value.trim();
+    if (!dom) { document.getElementById('disc-props-out').textContent = 'Enter a domain name first'; return; }
+    discFetch(`/api/discover/gtm-properties?domain=${encodeURIComponent(dom)}`, 'disc-props-out');
+  };
 
-  // ── HEALTH COLOUR MAP ────────────────────────────────────────────────
-  // 'ok' → node col at full brightness (no change)
-  // 'warn' → amber tint overlay
-  // 'err' → red tint + pulse
-  // 'unknown' → dim (no change from default)
-  const HEALTH_OVERLAY = { ok: null, warn: '#f59e0b', err: '#ef4444', unknown: null };
-
-  // Per-node health state — read by the draw loop
+  // ── state ──────────────────────────────────────────────────────────
   window.__liveHealth = {};
   window.__liveStats  = {};
   window.__liveTs     = null;
 
-  // ── STATUS BADGE ────────────────────────────────────────────────────
+  // ── status badge ───────────────────────────────────────────────────
   const statusEl = document.querySelector('.status');
-  function setStatus(text, colour) {
+  function setStatus(text, col, extra) {
     if (!statusEl) return;
-    statusEl.innerHTML = `<div class="dot-live" style="background:${colour}"></div>${text}`;
+    statusEl.innerHTML =
+      `<div class="dot-live" style="background:${col}"></div>${text}` +
+      (extra ? `<span style="color:#1e3a5f;margin-left:8px">${extra}</span>` : '');
   }
 
-  // ── SLIDER SYNC ─────────────────────────────────────────────────────
+  // ── slider sync ────────────────────────────────────────────────────
   function syncSliders(pct) {
     if (!pct) return;
-    // AEM sliders
-    if (typeof onAemSlide === 'function' && pct.sky != null) {
-      const skySlider = document.getElementById('sky-slider');
-      if (skySlider) { skySlider.value = pct.sky; onAemSlide(pct.sky); }
+    if (pct.sky != null) {
+      const el = document.getElementById('sky-slider');
+      if (el && typeof onAemSlide === 'function') { el.value = pct.sky; onAemSlide(pct.sky); }
     }
-    // Cluster sliders
-    ['int1','int2','ssd'].forEach(k => {
-      const val = pct[k === 'ssd' ? 'ss' : k];
+    ['int1', 'int2', 'ssd'].forEach(k => {
+      const val = k === 'ssd' ? pct.ss : pct[k];
       if (val == null) return;
       const el = document.getElementById(k + '-slider');
       if (el && typeof onClsSlide === 'function') { el.value = val; onClsSlide(k, val); }
     });
   }
 
-  // ── INFO CARD STATS OVERRIDE ─────────────────────────────────────────
-  // Intercept showInfo to inject live stats when available
+  // ── patch showInfo to append live stats ───────────────────────────
   const _origShowInfo = window.showInfo;
-  window.showInfo = function(d) {
+  window.showInfo = function (d) {
     _origShowInfo(d);
-    // After base render, overlay live stats if we have them
-    const nodeId  = window.focusId;
-    const lStats  = window.__liveStats?.[nodeId];
-    if (!lStats || !Object.keys(lStats).length) return;
-
-    const statsEl = document.getElementById('ic-stats');
-    if (!statsEl) return;
-
-    // Append live rows after existing static ones
-    const divider = document.createElement('div');
-    divider.style.cssText = 'height:1px;background:#0a1525;margin:6px 0';
-    statsEl.appendChild(divider);
-
-    const liveLabel = document.createElement('div');
-    liveLabel.style.cssText = 'font-size:8px;color:#1e3a5f;font-family:JetBrains Mono,monospace;letter-spacing:1px;margin-bottom:4px;text-transform:uppercase';
-    liveLabel.textContent = '⬤ LIVE';
-    statsEl.appendChild(liveLabel);
-
-    Object.entries(lStats).forEach(([k, v]) => {
+    const live = window.__liveStats?.[window.focusId];
+    if (!live || !Object.keys(live).length) return;
+    const el = document.getElementById('ic-stats');
+    if (!el) return;
+    // divider
+    const div = document.createElement('div');
+    div.style.cssText = 'height:1px;background:#0a1525;margin:7px 0';
+    el.appendChild(div);
+    // label
+    const lbl = document.createElement('div');
+    lbl.style.cssText = 'font-size:8px;color:#10b981;font-family:JetBrains Mono,monospace;letter-spacing:1.2px;margin-bottom:5px;text-transform:uppercase';
+    lbl.textContent = '⬤ LIVE DATA';
+    el.appendChild(lbl);
+    // rows
+    Object.entries(live).forEach(([k, v]) => {
       const row = document.createElement('div');
       row.className = 'ic-stat';
       row.innerHTML = `<span class="k">${k}</span><span class="v" style="color:#10b981">${v}</span>`;
-      statsEl.appendChild(row);
+      el.appendChild(row);
     });
   };
 
-  // ── HEALTH OVERLAY IN DRAW LOOP ───────────────────────────────────────
-  // Patch drawNodes to apply health colour tints
+  // ── patch drawNodes to add health rings ───────────────────────────
   const _origDrawNodes = window.drawNodes;
-  window.drawNodes = function() {
+  const RING = { warn: '#f59e0b', err: '#ef4444' };
+
+  window.drawNodes = function () {
     _origDrawNodes();
-    const health = window.__liveHealth;
-    if (!health || !window.N || !window.ctx) return;
-    Object.entries(health).forEach(([nodeId, state]) => {
-      const n = window.N[nodeId];
+    const h = window.__liveHealth;
+    if (!h || !window.N || !window.ctx) return;
+    const ctx = window.ctx;
+    Object.entries(h).forEach(([id, state]) => {
+      const n = window.N[id];
       if (!n) return;
-      const col = HEALTH_OVERLAY[state];
-      if (!col) return; // 'ok' and 'unknown' — no overlay
-      // Draw a thin coloured ring outside the node box
-      const x = n.x - n.w / 2, y = n.y - n.h / 2;
-      const ctx = window.ctx;
+      const col = RING[state];
+      if (!col) return; // 'ok' and 'unknown' → no overlay
+
+      const x = n.x - n.w / 2, y = n.y - n.h / 2, r = 9;
       ctx.save();
-      ctx.strokeStyle = state === 'err' ? 'rgba(239,68,68,0.7)' : 'rgba(245,158,11,0.6)';
-      ctx.lineWidth   = state === 'err' ? 2.5 : 1.5;
-      ctx.setLineDash(state === 'err' ? [4, 3] : []);
-      ctx.shadowBlur  = state === 'err' ? 12 : 6;
+      ctx.strokeStyle = state === 'err' ? 'rgba(239,68,68,0.82)' : 'rgba(245,158,11,0.72)';
+      ctx.lineWidth   = state === 'err' ? 2.5 : 1.8;
+      ctx.shadowBlur  = state === 'err' ? 16 : 10;
       ctx.shadowColor = col;
-      // rounded rect outline
-      const r = 9;
+      if (state === 'err') ctx.setLineDash([4, 3]);
+
       ctx.beginPath();
-      ctx.moveTo(x + r, y); ctx.lineTo(x + n.w - r, y);
-      ctx.quadraticCurveTo(x + n.w, y, x + n.w, y + r);
+      ctx.moveTo(x + r, y);          ctx.lineTo(x + n.w - r, y);
+      ctx.quadraticCurveTo(x+n.w, y,          x+n.w, y+r);
       ctx.lineTo(x + n.w, y + n.h - r);
-      ctx.quadraticCurveTo(x + n.w, y + n.h, x + n.w - r, y + n.h);
+      ctx.quadraticCurveTo(x+n.w, y+n.h,      x+n.w-r, y+n.h);
       ctx.lineTo(x + r, y + n.h);
-      ctx.quadraticCurveTo(x, y + n.h, x, y + n.h - r);
+      ctx.quadraticCurveTo(x, y+n.h,           x, y+n.h-r);
       ctx.lineTo(x, y + r);
-      ctx.quadraticCurveTo(x, y, x + r, y);
+      ctx.quadraticCurveTo(x, y,               x+r, y);
       ctx.closePath();
       ctx.stroke();
       ctx.restore();
     });
   };
 
-  // ── POLL ──────────────────────────────────────────────────────────────
+  // ── main poll ──────────────────────────────────────────────────────
+  let _pollCount = 0;
   async function fetchLive() {
     try {
-      const resp = await fetch(`${PROXY_URL}/api/live`, {
-        method: 'GET',
-        headers: { 'Accept': 'application/json' },
-        signal: AbortSignal.timeout(15_000),
-      });
+      const resp = await fetch(`${PROXY}/api/live`, { signal: AbortSignal.timeout(15_000) });
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
       const { ok, data, stale } = await resp.json();
-      if (!ok || !data) throw new Error('Bad payload');
+      if (!ok || !data) throw new Error('Bad payload from proxy');
 
-      // Apply
       syncSliders(data.pct);
       window.__liveHealth = data.nodeHealth || {};
       window.__liveStats  = data.nodeStats  || {};
       window.__liveTs     = data.ts;
+      _pollCount++;
+
+      const errCount  = (data.errors || []).length;
+      const timeStr   = new Date(data.ts).toLocaleTimeString();
+      const staleTag  = stale ? ' STALE' : '';
+      const errTag    = errCount ? ` · ${errCount} src offline` : '';
 
       setStatus(
-        stale
-          ? `STALE · ${new Date(data.ts).toLocaleTimeString()}`
-          : `LIVE · ${new Date(data.ts).toLocaleTimeString()}`,
-        stale ? '#f59e0b' : '#10b981'
+        `LIVE${staleTag} · ${timeStr}${errTag}`,
+        stale ? '#f59e0b' : errCount > 3 ? '#f59e0b' : '#10b981',
+        `poll #${_pollCount}`
       );
+
+      if (errCount) {
+        console.warn('[Live] Source errors this poll:', data.errors);
+      }
     } catch (err) {
       console.warn('[Live] Poll error:', err.message);
-      setStatus('OFFLINE · retrying…', '#ef4444');
+      setStatus('OFFLINE · proxy not reachable', '#ef4444',
+        'run: cd proxy && npm start');
     }
   }
 
@@ -1055,13 +1125,18 @@ setTimeout(()=>{litN.add('www');litN.add('akamai');},300);
   fetchLive();
   setInterval(fetchLive, POLL_MS);
 
-  // ── KEYBOARD SHORTCUT ─────────────────────────────────────────────────
-  // Press 'L' to force an immediate re-poll
+  // Keyboard shortcuts
   document.addEventListener('keydown', e => {
-    if (e.key === 'l' || e.key === 'L') fetchLive();
+    if (e.key === 'l' || e.key === 'L') {
+      fetchLive();
+    }
+    if (e.key === 'd' || e.key === 'D') {
+      document.getElementById('disc-panel').classList.toggle('on');
+    }
   });
 
-  console.log('[IndiGo Live] Client active. Proxy:', PROXY_URL);
+  console.log('[IndiGo Live] Client started. Proxy:', PROXY);
+  console.log('[IndiGo Live] Press L = force poll  |  D = discovery panel');
 })();
 </script>
 
