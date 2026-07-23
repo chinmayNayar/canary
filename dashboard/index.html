@@ -86,7 +86,7 @@ canvas{position:absolute;inset:0;cursor:default}
 <body>
 <canvas id="c"></canvas>
 
-<div class="scenario-btns">
+<div class="scenario-btns" style="display:none">
   <button class="sbtn" onclick="run(0)"><span class="sn">01</span>Canary Release</button>
   <button class="sbtn" onclick="run(1)"><span class="sn">02</span>Full Canary Promotion</button>
   <button class="sbtn" onclick="run(2)"><span class="sn">03</span>Normal Release</button>
@@ -101,7 +101,7 @@ canvas{position:absolute;inset:0;cursor:default}
   <div id="ic-stats"></div>
 </div>
 
-<div class="playbar">
+<div class="playbar" style="display:none">
   <button class="pb-btn" onclick="togglePause()"><svg id="icon-pp" viewBox="0 0 24 24"><path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z"/></svg></button>
   <button class="pb-btn" onclick="stepBack()"><svg viewBox="0 0 24 24"><path d="M6 6h2v12H6zm3.5 6 8.5 6V6z"/></svg></button>
   <button class="pb-btn" onclick="stepForward()"><svg viewBox="0 0 24 24"><path d="M18 6h-2v12h2zm-3.5 6L6 6v12z"/></svg></button>
@@ -114,7 +114,7 @@ canvas{position:absolute;inset:0;cursor:default}
   <div class="pb-lbl" id="pb-lbl">—</div>
   <div class="space-hint">SPACE = pause</div>
 </div>
-<div class="status"><div class="dot-live"></div>LIVE · ocpintprdclu</div>
+<div class="status" id="live-badge"><div class="dot-live" id="live-dot"></div><span id="live-text">CONNECTING…</span></div>
 
 <!-- AEM SPLIT PANEL (right) -->
 <div class="aem-panel" id="aem-panel">
@@ -898,245 +898,287 @@ initSliders();
 setTimeout(()=>{litN.add('www');litN.add('akamai');},300);
 </script>
 
-<!-- ═══════════════════════════════════════════════════════════════════
-     LIVE DATA CLIENT  —  IndiGo Canary Dashboard
-     Proxy: http://localhost:4000
-     Polls /api/live every 60 s.
-     Press L to force immediate re-poll.
-     Press D to open the discovery panel (find GTM domain/prop names).
-     ═══════════════════════════════════════════════════════════════════ -->
+<!-- ════════════════════════════════════════════════════════════
+     IndiGo Canary — LIVE MODE
+     Proxy: http://localhost:4000  |  Poll: 60s
+     L = force re-poll   D = discovery panel
+     ════════════════════════════════════════════════════════════ -->
 <style>
-/* ── Live status badge override ── */
-.status { cursor: default; }
-/* ── Discovery panel ── */
-#disc-panel {
-  position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);
-  width:580px;max-height:80vh;overflow-y:auto;z-index:100;
-  background:rgba(4,7,16,.98);border:1px solid rgba(59,130,246,.35);
-  border-radius:14px;padding:22px 24px;display:none;
+/* top live bar */
+#lbar{position:absolute;top:10px;left:50%;transform:translateX(-50%);z-index:30;
+  display:flex;align-items:center;gap:0;
+  background:rgba(4,6,13,.92);border:1px solid rgba(255,255,255,.06);
+  border-radius:11px;backdrop-filter:blur(14px);overflow:hidden}
+.lbar-seg{padding:9px 18px;border-right:1px solid rgba(255,255,255,.05);display:flex;flex-direction:column;align-items:center;gap:2px}
+.lbar-seg:last-child{border-right:none}
+.lbar-label{font-size:7.5px;font-family:'JetBrains Mono',monospace;color:#1e3a5f;letter-spacing:1.2px;text-transform:uppercase}
+.lbar-val{font-size:12px;font-family:'JetBrains Mono',monospace;font-weight:600;color:#e2e8f0}
+.lbar-val.green{color:#10b981}.lbar-val.amber{color:#f59e0b}.lbar-val.red{color:#ef4444}
+
+/* source pills */
+#spills{position:absolute;top:54px;left:50%;transform:translateX(-50%);z-index:30;display:flex;gap:5px}
+.sp{padding:3px 11px;border-radius:20px;font-size:8px;font-family:'JetBrains Mono',monospace;border:1px solid;transition:all .4s;white-space:nowrap;cursor:default}
+.sp.live{color:#10b981;border-color:rgba(16,185,129,.4);background:rgba(16,185,129,.07)}
+.sp.pend{color:#334155;border-color:rgba(51,65,85,.25);background:transparent}
+.sp.fail{color:#ef4444;border-color:rgba(239,68,68,.35);background:rgba(239,68,68,.07)}
+
+/* discovery panel */
+#disc{position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);
+  width:620px;max-height:85vh;overflow-y:auto;z-index:999;
+  background:rgba(3,5,14,.98);border:1px solid rgba(59,130,246,.4);
+  border-radius:14px;padding:24px 26px;display:none;
   font-family:'JetBrains Mono',monospace;font-size:11px;color:#94a3b8;
-  box-shadow:0 0 60px rgba(59,130,246,.15);
-}
-#disc-panel.on{display:block}
-#disc-panel h2{font-size:13px;color:#e2e8f0;margin-bottom:14px;font-family:'Inter',sans-serif}
-#disc-panel h3{font-size:10px;color:#3b82f6;letter-spacing:1px;text-transform:uppercase;margin:14px 0 6px}
-#disc-panel pre{background:#060a14;border:1px solid #0f1e30;border-radius:6px;padding:10px;
-  white-space:pre-wrap;word-break:break-all;font-size:10px;color:#67e8f9;max-height:200px;overflow-y:auto}
-#disc-panel .disc-btn{padding:6px 14px;border-radius:6px;border:1px solid rgba(59,130,246,.3);
-  background:rgba(59,130,246,.08);color:#93c5fd;cursor:pointer;font-size:10px;margin-right:6px;margin-bottom:6px;
-  font-family:'JetBrains Mono',monospace}
-#disc-panel .disc-btn:hover{background:rgba(59,130,246,.2)}
-#disc-input{width:100%;background:#060a14;border:1px solid #1e3a5f;border-radius:6px;
-  padding:6px 10px;color:#93c5fd;font-family:'JetBrains Mono',monospace;font-size:10px;margin-bottom:6px}
-#disc-close{float:right;background:none;border:none;color:#475569;font-size:18px;cursor:pointer;line-height:1}
-#disc-close:hover{color:#f1f5f9}
-/* ── Health ring colours ── */
-.live-ok   { /* green ring via canvas */ }
-.live-warn { /* amber ring via canvas */ }
-.live-err  { /* red ring via canvas */  }
+  box-shadow:0 0 100px rgba(59,130,246,.15)}
+#disc.on{display:block}
+#disc h2{font-size:14px;font-weight:600;color:#f1f5f9;margin-bottom:16px;font-family:'Inter',sans-serif}
+#disc h3{font-size:9px;color:#3b82f6;letter-spacing:1.4px;text-transform:uppercase;margin:16px 0 7px}
+#disc pre{background:#060a14;border:1px solid #0f1e30;border-radius:7px;padding:12px;
+  white-space:pre-wrap;word-break:break-all;font-size:9.5px;color:#67e8f9;
+  max-height:200px;overflow-y:auto;line-height:1.65;margin-bottom:8px}
+.dbtn{padding:7px 16px;border-radius:7px;border:1px solid rgba(59,130,246,.3);
+  background:rgba(59,130,246,.08);color:#93c5fd;cursor:pointer;font-size:10px;
+  margin-right:6px;margin-bottom:8px;font-family:'JetBrains Mono',monospace}
+.dbtn:hover{background:rgba(59,130,246,.22)}
+.dinput{width:100%;background:#060a14;border:1px solid #1e3a5f;border-radius:6px;
+  padding:8px 11px;color:#93c5fd;font-family:'JetBrains Mono',monospace;
+  font-size:10px;margin-bottom:8px;outline:none;box-sizing:border-box}
+#disc-x{float:right;background:none;border:none;color:#475569;font-size:20px;
+  cursor:pointer;line-height:1;margin-top:-2px}
+#disc-x:hover{color:#f1f5f9}
+.dhint{background:rgba(245,158,11,.06);border:1px solid rgba(245,158,11,.2);
+  border-radius:7px;padding:11px 14px;font-size:9.5px;color:#f59e0b;
+  line-height:1.7;margin-top:14px}
 </style>
 
-<!-- Discovery Panel (press D) -->
-<div id="disc-panel">
-  <button id="disc-close" onclick="document.getElementById('disc-panel').classList.remove('on')">×</button>
-  <h2>🔍 Akamai Discovery — find your GTM domain & property names</h2>
+<!-- TOP BAR -->
+<div id="lbar">
+  <div class="lbar-seg">
+    <div class="lbar-label">AEM Split</div>
+    <div class="lbar-val"><span id="lb-sky">90</span>% prod / <span id="lb-can">10</span>% canary</div>
+  </div>
+  <div class="lbar-seg">
+    <div class="lbar-label">Cluster Split</div>
+    <div class="lbar-val">INT1 <span id="lb-i1">50</span>% · INT2 <span id="lb-i2">49</span>% · SS <span id="lb-ss">1</span>%</div>
+  </div>
+  <div class="lbar-seg">
+    <div class="lbar-label">Edge RPS</div>
+    <div class="lbar-val" id="lb-rps">—</div>
+  </div>
+  <div class="lbar-seg">
+    <div class="lbar-label">Last Poll</div>
+    <div class="lbar-val" id="lb-ts">—</div>
+  </div>
+  <div class="lbar-seg" style="cursor:pointer" onclick="document.getElementById('disc').classList.toggle('on')" title="Press D to open">
+    <div class="lbar-label">Discovery</div>
+    <div class="lbar-val" style="color:#3b82f6;font-size:10px">[ D ]</div>
+  </div>
+</div>
 
-  <h3>1. Verify credentials</h3>
-  <button class="disc-btn" onclick="discFetch('/api/verify-akamai','disc-auth-out')">Verify Akamai Auth</button>
-  <pre id="disc-auth-out">click button above →</pre>
+<!-- SOURCE PILLS -->
+<div id="spills">
+  <div class="sp pend" id="sp-akamai">● Akamai</div>
+  <div class="sp pend" id="sp-azure">● Azure GW</div>
+  <div class="sp pend" id="sp-3scale">● 3scale</div>
+  <div class="sp pend" id="sp-ocp">● OCP</div>
+  <div class="sp pend" id="sp-nav">● Navitaire</div>
+</div>
 
-  <h3>2. List GTM domains (find your domain name)</h3>
-  <button class="disc-btn" onclick="discFetch('/api/discover/gtm-domains','disc-domains-out')">List GTM Domains</button>
-  <pre id="disc-domains-out">click button above →</pre>
+<!-- DISCOVERY PANEL -->
+<div id="disc">
+  <button id="disc-x" onclick="document.getElementById('disc').classList.remove('on')">×</button>
+  <h2>🔍 Akamai Discovery Panel</h2>
 
-  <h3>3. List GTM properties in a domain</h3>
-  <input id="disc-domain-input" class="disc-input" placeholder="Paste domain name from step 2 (e.g. indigo.akadns.net)"/>
-  <button class="disc-btn" onclick="discProps()">List Properties</button>
-  <pre id="disc-props-out">fill domain above →</pre>
+  <h3>Step 1 — Verify credentials</h3>
+  <button class="dbtn" onclick="df('/api/verify-akamai','o1')">Test Auth</button>
+  <pre id="o1">click →</pre>
 
-  <h3>4. List CP codes</h3>
-  <button class="disc-btn" onclick="discFetch('/api/discover/cp-codes','disc-cp-out')">List CP Codes</button>
-  <pre id="disc-cp-out">click button above →</pre>
+  <h3>Step 2 — List GTM domains (copy your domain name from here)</h3>
+  <button class="dbtn" onclick="df('/api/discover/gtm-domains','o2')">List GTM Domains</button>
+  <pre id="o2">click →</pre>
 
-  <h3>→ Copy values into proxy/.env then restart the proxy</h3>
-  <pre style="color:#f59e0b">AKAMAI_GTM_DOMAIN=&lt;domain from step 2&gt;
-AKAMAI_GTM_PROP_AEM=&lt;AEM LB property from step 3&gt;
-AKAMAI_GTM_PROP_SKY=&lt;SkyPlus LB property from step 3&gt;
-AKAMAI_GTM_PROP_CAN=&lt;Canary LB property from step 3&gt;
-AKAMAI_CP_CODE_PROD=&lt;prod CP code from step 4&gt;
-AKAMAI_CP_CODE_CANARY=&lt;canary CP code from step 4&gt;</pre>
+  <h3>Step 3 — Verify "apprd" property is in your domain</h3>
+  <input id="d-dom" class="dinput" placeholder="Paste domain from step 2 (e.g. indigo.akadns.net)"/>
+  <button class="dbtn" onclick="dp()">List Properties</button>
+  <pre id="o3">fill domain above →</pre>
+
+  <h3>Step 4 — See current live data</h3>
+  <button class="dbtn" onclick="df('/api/live','o4')">Show Live Payload</button>
+  <pre id="o4">click →</pre>
+
+  <div class="dhint">
+    After getting the domain from Step 2:<br>
+    1. Open <strong>proxy/.env</strong><br>
+    2. Change <strong>AKAMAI_GTM_DOMAIN=AUTODISCOVER</strong><br>
+    3. To <strong>AKAMAI_GTM_DOMAIN=your-domain-here.akadns.net</strong><br>
+    4. Save and re-run <strong>START.bat</strong> (Windows) or <strong>start.sh</strong> (Mac/Linux)<br>
+    5. AEM split + cluster split + origin health will now show live GTM data
+  </div>
+  <br>
+  <button class="dbtn" onclick="document.getElementById('disc').classList.remove('on')">Close</button>
 </div>
 
 <script>
-(function () {
-  'use strict';
+(function(){
+'use strict';
+var PROXY='http://localhost:4000';
+var POLL=60000;
 
-  const PROXY   = 'http://localhost:4000';
-  const POLL_MS = 60_000;
+// discovery helpers
+window.df=async function(path,outId){
+  var el=document.getElementById(outId);
+  if(!el)return;
+  el.textContent='loading…';
+  try{var r=await fetch(PROXY+path);var j=await r.json();el.textContent=JSON.stringify(j,null,2);}
+  catch(e){el.textContent='ERROR: '+e.message;}
+};
+window.dp=async function(){
+  var dom=document.getElementById('d-dom').value.trim();
+  if(!dom){document.getElementById('o3').textContent='Enter domain name first';return;}
+  df('/api/discover/gtm-properties?domain='+encodeURIComponent(dom),'o3');
+};
 
-  // ── discovery helpers ──────────────────────────────────────────────
-  window.discFetch = async function (path, outId) {
-    const el = document.getElementById(outId);
-    el.textContent = 'loading...';
-    try {
-      const r = await fetch(PROXY + path);
-      const j = await r.json();
-      el.textContent = JSON.stringify(j, null, 2);
-    } catch (e) {
-      el.textContent = 'ERROR: ' + e.message;
-    }
-  };
-  window.discProps = async function () {
-    const dom = document.getElementById('disc-domain-input').value.trim();
-    if (!dom) { document.getElementById('disc-props-out').textContent = 'Enter a domain name first'; return; }
-    discFetch(`/api/discover/gtm-properties?domain=${encodeURIComponent(dom)}`, 'disc-props-out');
-  };
+// live state
+window.__liveHealth={};
+window.__liveStats={};
+window.__liveTs=null;
 
-  // ── state ──────────────────────────────────────────────────────────
-  window.__liveHealth = {};
-  window.__liveStats  = {};
-  window.__liveTs     = null;
+// badge
+function badge(text,col){
+  var dot=document.getElementById('live-dot');
+  var txt=document.getElementById('live-text');
+  if(dot)dot.style.background=col;
+  if(txt)txt.textContent=text;
+}
 
-  // ── status badge ───────────────────────────────────────────────────
-  const statusEl = document.querySelector('.status');
-  function setStatus(text, col, extra) {
-    if (!statusEl) return;
-    statusEl.innerHTML =
-      `<div class="dot-live" style="background:${col}"></div>${text}` +
-      (extra ? `<span style="color:#1e3a5f;margin-left:8px">${extra}</span>` : '');
+// top bar
+function topbar(pct,nodeStats){
+  function s(id,v){var e=document.getElementById(id);if(e)e.textContent=v;}
+  s('lb-sky',pct&&pct.sky!=null?pct.sky:90);
+  s('lb-can',pct&&pct.can!=null?pct.can:10);
+  s('lb-i1', pct&&pct.int1!=null?pct.int1:50);
+  s('lb-i2', pct&&pct.int2!=null?pct.int2:49);
+  s('lb-ss', pct&&pct.ss!=null?pct.ss:1);
+  var rps=nodeStats&&nodeStats.akamai&&nodeStats.akamai['Edge RPS (prod)'];
+  s('lb-rps',rps&&rps!=='—'?rps:'— (CP code: 1984356)');
+  s('lb-ts',window.__liveTs?new Date(window.__liveTs).toLocaleTimeString():'—');
+}
+
+// source pills
+function pills(errors,nh){
+  var e=(errors||[]).join(' ');
+  function p(id,ok,errKey){
+    var el=document.getElementById(id);if(!el)return;
+    el.className='sp '+(ok?'live':e.includes(errKey)?'fail':'pend');
   }
+  var akOk=nh&&nh.aem_sky&&nh.aem_sky!=='unknown';
+  p('sp-akamai',akOk||(!e.includes('akamai')&&!!window.__liveTs),'akamai');
+  p('sp-azure', nh&&nh.gw1&&nh.gw1!=='unknown','azure');
+  p('sp-3scale',nh&&nh.sc1&&nh.sc1!=='unknown','3scale');
+  p('sp-ocp',   nh&&nh.sky1&&nh.sky1!=='unknown','ocp');
+  p('sp-nav',   nh&&nh.nav&&nh.nav!=='unknown','navitaire');
+}
 
-  // ── slider sync ────────────────────────────────────────────────────
-  function syncSliders(pct) {
-    if (!pct) return;
-    if (pct.sky != null) {
-      const el = document.getElementById('sky-slider');
-      if (el && typeof onAemSlide === 'function') { el.value = pct.sky; onAemSlide(pct.sky); }
-    }
-    ['int1', 'int2', 'ssd'].forEach(k => {
-      const val = k === 'ssd' ? pct.ss : pct[k];
-      if (val == null) return;
-      const el = document.getElementById(k + '-slider');
-      if (el && typeof onClsSlide === 'function') { el.value = val; onClsSlide(k, val); }
-    });
-  }
-
-  // ── patch showInfo to append live stats ───────────────────────────
-  const _origShowInfo = window.showInfo;
-  window.showInfo = function (d) {
-    _origShowInfo(d);
-    const live = window.__liveStats?.[window.focusId];
-    if (!live || !Object.keys(live).length) return;
-    const el = document.getElementById('ic-stats');
-    if (!el) return;
-    // divider
-    const div = document.createElement('div');
-    div.style.cssText = 'height:1px;background:#0a1525;margin:7px 0';
-    el.appendChild(div);
-    // label
-    const lbl = document.createElement('div');
-    lbl.style.cssText = 'font-size:8px;color:#10b981;font-family:JetBrains Mono,monospace;letter-spacing:1.2px;margin-bottom:5px;text-transform:uppercase';
-    lbl.textContent = '⬤ LIVE DATA';
-    el.appendChild(lbl);
-    // rows
-    Object.entries(live).forEach(([k, v]) => {
-      const row = document.createElement('div');
-      row.className = 'ic-stat';
-      row.innerHTML = `<span class="k">${k}</span><span class="v" style="color:#10b981">${v}</span>`;
-      el.appendChild(row);
-    });
-  };
-
-  // ── patch drawNodes to add health rings ───────────────────────────
-  const _origDrawNodes = window.drawNodes;
-  const RING = { warn: '#f59e0b', err: '#ef4444' };
-
-  window.drawNodes = function () {
-    _origDrawNodes();
-    const h = window.__liveHealth;
-    if (!h || !window.N || !window.ctx) return;
-    const ctx = window.ctx;
-    Object.entries(h).forEach(([id, state]) => {
-      const n = window.N[id];
-      if (!n) return;
-      const col = RING[state];
-      if (!col) return; // 'ok' and 'unknown' → no overlay
-
-      const x = n.x - n.w / 2, y = n.y - n.h / 2, r = 9;
-      ctx.save();
-      ctx.strokeStyle = state === 'err' ? 'rgba(239,68,68,0.82)' : 'rgba(245,158,11,0.72)';
-      ctx.lineWidth   = state === 'err' ? 2.5 : 1.8;
-      ctx.shadowBlur  = state === 'err' ? 16 : 10;
-      ctx.shadowColor = col;
-      if (state === 'err') ctx.setLineDash([4, 3]);
-
-      ctx.beginPath();
-      ctx.moveTo(x + r, y);          ctx.lineTo(x + n.w - r, y);
-      ctx.quadraticCurveTo(x+n.w, y,          x+n.w, y+r);
-      ctx.lineTo(x + n.w, y + n.h - r);
-      ctx.quadraticCurveTo(x+n.w, y+n.h,      x+n.w-r, y+n.h);
-      ctx.lineTo(x + r, y + n.h);
-      ctx.quadraticCurveTo(x, y+n.h,           x, y+n.h-r);
-      ctx.lineTo(x, y + r);
-      ctx.quadraticCurveTo(x, y,               x+r, y);
-      ctx.closePath();
-      ctx.stroke();
-      ctx.restore();
-    });
-  };
-
-  // ── main poll ──────────────────────────────────────────────────────
-  let _pollCount = 0;
-  async function fetchLive() {
-    try {
-      const resp = await fetch(`${PROXY}/api/live`, { signal: AbortSignal.timeout(15_000) });
-      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-      const { ok, data, stale } = await resp.json();
-      if (!ok || !data) throw new Error('Bad payload from proxy');
-
-      syncSliders(data.pct);
-      window.__liveHealth = data.nodeHealth || {};
-      window.__liveStats  = data.nodeStats  || {};
-      window.__liveTs     = data.ts;
-      _pollCount++;
-
-      const errCount  = (data.errors || []).length;
-      const timeStr   = new Date(data.ts).toLocaleTimeString();
-      const staleTag  = stale ? ' STALE' : '';
-      const errTag    = errCount ? ` · ${errCount} src offline` : '';
-
-      setStatus(
-        `LIVE${staleTag} · ${timeStr}${errTag}`,
-        stale ? '#f59e0b' : errCount > 3 ? '#f59e0b' : '#10b981',
-        `poll #${_pollCount}`
-      );
-
-      if (errCount) {
-        console.warn('[Live] Source errors this poll:', data.errors);
-      }
-    } catch (err) {
-      console.warn('[Live] Poll error:', err.message);
-      setStatus('OFFLINE · proxy not reachable', '#ef4444',
-        'run: cd proxy && npm start');
-    }
-  }
-
-  // Boot
-  fetchLive();
-  setInterval(fetchLive, POLL_MS);
-
-  // Keyboard shortcuts
-  document.addEventListener('keydown', e => {
-    if (e.key === 'l' || e.key === 'L') {
-      fetchLive();
-    }
-    if (e.key === 'd' || e.key === 'D') {
-      document.getElementById('disc-panel').classList.toggle('on');
-    }
+// sliders
+function sliders(pct){
+  if(!pct)return;
+  if(pct.sky!=null){var e=document.getElementById('sky-slider');if(e&&typeof onAemSlide==='function'){e.value=pct.sky;onAemSlide(pct.sky);}}
+  ['int1','int2','ssd'].forEach(function(k){
+    var val=k==='ssd'?pct.ss:pct[k];if(val==null)return;
+    var e=document.getElementById(k+'-slider');if(e&&typeof onClsSlide==='function'){e.value=val;onClsSlide(k,val);}
   });
+}
 
-  console.log('[IndiGo Live] Client started. Proxy:', PROXY);
-  console.log('[IndiGo Live] Press L = force poll  |  D = discovery panel');
+// patch showInfo to append live stats in green
+var _si=window.showInfo;
+window.showInfo=function(d){
+  _si(d);
+  var live=window.__liveStats&&window.__liveStats[window.focusId];
+  if(!live||!Object.keys(live).length)return;
+  var el=document.getElementById('ic-stats');if(!el)return;
+  var div=document.createElement('div');div.style.cssText='height:1px;background:#0a1525;margin:7px 0';el.appendChild(div);
+  var lbl=document.createElement('div');lbl.style.cssText='font-size:8px;color:#10b981;font-family:JetBrains Mono,monospace;letter-spacing:1.2px;margin-bottom:5px;text-transform:uppercase';lbl.textContent='⬤ LIVE DATA';el.appendChild(lbl);
+  Object.entries(live).forEach(function(kv){
+    var row=document.createElement('div');row.className='ic-stat';
+    row.innerHTML='<span class="k">'+kv[0]+'</span><span class="v" style="color:#10b981">'+kv[1]+'</span>';
+    el.appendChild(row);
+  });
+};
+
+// patch drawNodes to draw health rings
+var _dn=window.drawNodes;
+var RING={warn:'#f59e0b',err:'#ef4444'};
+window.drawNodes=function(){
+  _dn();
+  var h=window.__liveHealth;
+  if(!h||!window.N||!window.ctx)return;
+  var ctx=window.ctx;
+  Object.entries(h).forEach(function(e){
+    var id=e[0],state=e[1];
+    var n=window.N[id];if(!n)return;
+    var col=RING[state];if(!col)return;
+    var x=n.x-n.w/2,y=n.y-n.h/2,r=9;
+    ctx.save();
+    ctx.strokeStyle=state==='err'?'rgba(239,68,68,0.85)':'rgba(245,158,11,0.75)';
+    ctx.lineWidth=state==='err'?2.5:1.8;
+    ctx.shadowBlur=state==='err'?18:10;
+    ctx.shadowColor=col;
+    if(state==='err')ctx.setLineDash([4,3]);
+    ctx.beginPath();
+    ctx.moveTo(x+r,y);ctx.lineTo(x+n.w-r,y);ctx.quadraticCurveTo(x+n.w,y,x+n.w,y+r);
+    ctx.lineTo(x+n.w,y+n.h-r);ctx.quadraticCurveTo(x+n.w,y+n.h,x+n.w-r,y+n.h);
+    ctx.lineTo(x+r,y+n.h);ctx.quadraticCurveTo(x,y+n.h,x,y+n.h-r);
+    ctx.lineTo(x,y+r);ctx.quadraticCurveTo(x,y,x+r,y);
+    ctx.closePath();ctx.stroke();ctx.restore();
+  });
+};
+
+// light up full diagram immediately (live mode shows everything)
+function lightAll(){
+  if(typeof litN==='undefined')return;
+  ['www','akamai','aem_sky','aem_can','gw1','gw2','gw3',
+   'sc1','sc2','sc3','sky1','can1','sky2','can2','sky3','can3','nav'].forEach(function(k){litN.add(k);});
+  ['www_ak','ak_aes','ak_aec','aes_bk','aec_bk',
+   'ak_g1s','ak_g2s','ak_g3s','ak_g1c','ak_g2c','ak_g3c',
+   'g1_sc1s','g1_sc1c','g2_sc2s','g2_sc2c','g3_sc3s','g3_sc3c',
+   'sc1_sky1','sc2_sky2','sc3_sky3','sc1_can1','sc2_can2','sc3_can3',
+   'sky1_nav','sky2_nav','sky3_nav','can1_nav','can2_nav','can3_nav'].forEach(function(e){litE.add(e);});
+  skyActive=true; canActive=true; showPct=true;
+}
+setTimeout(lightAll,450);
+
+// poll
+var pollCount=0;
+async function fetchLive(){
+  try{
+    var r=await fetch(PROXY+'/api/live',{signal:AbortSignal.timeout(15000)});
+    if(!r.ok)throw new Error('HTTP '+r.status);
+    var j=await r.json();
+    if(!j.ok||!j.data)throw new Error('Bad payload');
+    var d=j.data;
+    sliders(d.pct);
+    window.__liveHealth=d.nodeHealth||{};
+    window.__liveStats=d.nodeStats||{};
+    window.__liveTs=d.ts;
+    pollCount++;
+    topbar(d.pct,d.nodeStats);
+    pills(d.errors,d.nodeHealth);
+    var en=(d.errors||[]).length;
+    badge('LIVE · '+new Date(d.ts).toLocaleTimeString()+(en?' · '+en+' pending':''),en>3?'#f59e0b':'#10b981');
+    lightAll();
+  }catch(err){
+    console.warn('[Live]',err.message);
+    badge('PROXY OFFLINE',err.message.includes('4000')?'#ef4444':'#f59e0b');
+    document.querySelectorAll('.sp').forEach(function(p){p.className='sp fail';});
+  }
+}
+fetchLive();
+setInterval(fetchLive,POLL);
+document.addEventListener('keydown',function(e){
+  if(e.key==='l'||e.key==='L')fetchLive();
+  if(e.key==='d'||e.key==='D')document.getElementById('disc').classList.toggle('on');
+});
+console.log('[IndiGo Live] Active → '+PROXY);
+console.log('[IndiGo Live] L=re-poll  D=discovery');
 })();
 </script>
 
