@@ -1,12 +1,11 @@
 # IndiGo Canary Dashboard — Live Integration Ask Sheet
 **For:** IGA_Infra_OCP_L3 Team  
-**Purpose:** Connect `canary_final_v17` dashboard to live Akamai, Azure App Gateway, 3scale, and OCP metrics
+**Purpose:** Connect `canary_final_v17` dashboard to live Akamai, Azure App Gateway, 3scale, OCP, and Navitaire metrics  
+**Dashboard:** `canary_final_v17`
 
 ---
 
 ## What the dashboard needs to drive live
-
-The dashboard has **11 nodes** that need real-time data, mapped across 4 systems:
 
 | Layer | Node IDs in diagram | System to poll |
 |---|---|---|
@@ -19,213 +18,163 @@ The dashboard has **11 nodes** that need real-time data, mapped across 4 systems
 
 ---
 
-## 1 · AKAMAI — ask your Akamai account team / CDN ops
+## Email drafts — request credentials & configuration
 
-### Credentials needed
-| What | Where to get it |
-|---|---|
-| **API Client ID** | Akamai Control Center → Identity & Access → API Clients → Create client |
-| **API Client Secret** | Same — generated once at client creation, copy it |
-| **Access Token** | Same — part of the `.edgerc` credential block |
-| **Host** (your Luna tenant host) | Shown in `.edgerc` as `host = xxxxx.luna.akamaiapis.net` |
-| **Property / Config ID** for IndiGo | Akamai Control Center → CDN → Properties → find `6e.com` or `goindigo.in` property → note the `propertyId` |
-| **CP Code(s)** for IndiGo traffic | Akamai Control Center → CDN → CP Codes — note all codes under IndiGo |
-| **GTM Domain** (for GSLB / traffic split) | Akamai Control Center → GTM → your GTM domain name (e.g. `indigo.akadns.net`) |
-| **GTM Property names** | Same page — the property names used for SkyPlus LB, Canary LB, AEM LB |
-
-### Endpoints to poll
-
-```
-# Real-time traffic split (what the AEM 90/10 and SkyPlus/Canary slider shows)
-GET https://{host}/gtm/v1/domains/{gtm-domain}/properties/{property-name}
-→ fields: weights per datacenter / traffic targets
-
-# Edge RPS / bandwidth per CP code (drives edge throughput indicators)
-GET https://{host}/reporting-api/v1/reports/bytes-by-cpcode/versions/1/report-executor
-→ params: startDate, endDate, metrics=["bytesOffload","hitsOffload"], dimensions=["cpcode"]
-
-# Origin health (drives aem_sky / aem_can node colour)
-GET https://{host}/gtm/v1/domains/{gtm-domain}/properties/{aem-property}/status
-→ fields: originStatus (ALIVE / DEAD per datacenter)
-
-# Error rate per property (drives edge error badge)
-GET https://{host}/reporting-api/v1/reports/hits-by-url/versions/1/report-executor
-→ metrics=["edgeHits","originHits","edgeErrors","originErrors"]
-```
-
-**Poll interval:** 60 s is the minimum Akamai reporting resolution. Cache the token; it expires in 2 h.
+Copy/paste the drafts below to each owning team.
 
 ---
 
-## 2 · AZURE APP GATEWAY — ask Azure / cloud ops team
+### Email 1: To the Akamai Account / CDN Ops Team
 
-### Credentials needed
-| What | Where to get it |
-|---|---|
-| **Subscription ID** | Azure Portal → Subscriptions |
-| **Resource Group** name | Azure Portal → Resource Groups → find the one holding App GWs for IndiGo OCP |
-| **App Gateway resource names** | Azure Portal → Application Gateways — names for INT1, INT2, SS/DR gateways |
-| **Service Principal** (Client ID + Secret) or Managed Identity | Azure AD → App Registrations → create one with `Reader` role on the resource group; or enable Managed Identity if running on Azure |
-| **Tenant ID** | Azure AD → Overview |
+**Subject:** Request for Akamai API Credentials & Configuration for Live Canary Dashboard (`canary_final_v17`)
 
-### Endpoints to poll
+Hi CDN Ops / Akamai Team,
 
-```
-# Get token first
-POST https://login.microsoftonline.com/{tenant-id}/oauth2/v2.0/token
-body: client_id, client_secret, grant_type=client_credentials, scope=https://management.azure.com/.default
+The OCP Team (`IGA_Infra_OCP_L3`) is currently integrating our `canary_final_v17` dashboard to pull live metrics and health indicators for our canary production setup.
 
-# Backend health (drives gw1/gw2/gw3 node health colour)
-POST https://management.azure.com/subscriptions/{sub}/resourceGroups/{rg}/providers/
-     Microsoft.Network/applicationGateways/{gw-name}/backendhealth?api-version=2023-05-01
-→ fields: backendAddressPools[].backendHttpSettingsCollection[].servers[].health  (Healthy / Unhealthy / Unknown)
+To enable real-time tracking for Edge/GSLB traffic splits and origin health, could you please provide us with the following credentials and details?
 
-# Metrics — RPS, latency, failed requests (drives edge indicators on gw nodes)
-GET https://management.azure.com/subscriptions/{sub}/resourceGroups/{rg}/providers/
-    Microsoft.Network/applicationGateways/{gw-name}/providers/microsoft.insights/metrics
-    ?api-version=2019-07-01&metricnames=Throughput,FailedRequests,HealthyHostCount,UnhealthyHostCount
-    &aggregation=Average&interval=PT1M
-```
+**1. API Credentials (`.edgerc` block):**
 
-**Poll interval:** PT1M (1 min) is the minimum Azure Monitor resolution.
+* **API Client ID**
+* **API Client Secret**
+* **Access Token**
+* **Host** (Luna tenant host, e.g., `xxxxx.luna.akamaiapis.net`)
 
----
+(Note: The API Client requires READ access to `GTM Config API` and `Reporting API`).
 
-## 3 · 3SCALE API GATEWAY — ask your Red Hat / 3scale admin
+**2. Configuration & Property Details:**
 
-### Credentials needed
-| What | Where to get it |
-|---|---|
-| **Admin API access token** | 3scale Admin Portal (e.g. `https://indigo-admin.3scale.net`) → Account Settings → Tokens → Add Access Token (scope: Account Management API + Analytics) |
-| **Admin Portal host** | The `*.3scale.net` subdomain assigned to IndiGo, or your self-managed host |
-| **Service IDs** for prod and canary | Admin Portal → Dashboard → APIs — note the numeric `service_id` for each API product |
-| **Account ID** (if self-managed) | Admin Portal → Account Settings |
+* **Property / Config ID:** For `goindigo.in` / `6e.com` in Luna.
+* **CP Codes:** All CP codes associated with IndiGo traffic.
+* **GTM Domain:** Domain name used for GSLB / traffic split (e.g., `indigo.akadns.net`).
+* **GTM Property Names:** Property names used for SkyPlus LB, Canary LB, and AEM LB.
 
-### Endpoints to poll
+We will be polling the endpoints for GTM real-time traffic splits, Edge RPS/bandwidth, origin health, and error rates at 60-second intervals.
 
-```
-# Traffic summary per service — drives RPS on sc1/sc2/sc3 nodes
-GET https://{admin-host}/stats/services/{service-id}/usage.json
-    ?access_token={token}&metric_name=hits&period=hour
-→ fields: total (hits in last hour), max_value
+Please let us know if you need any further context.
 
-# Backend / proxy health
-GET https://{admin-host}/admin/api/services/{service-id}/proxy.json
-    ?access_token={token}
-→ fields: proxy.endpoint (lets you confirm live routing target)
-
-# Rate limit status (optional — for showing throttle events)
-GET https://{admin-host}/stats/services/{service-id}/usage.json
-    ?access_token={token}&metric_name=hits&period=minute
-→ poll every 60 s; compare to limits to flag throttling
-```
+Thanks & regards,  
+**OCP Team (`IGA_Infra_OCP_L3`)**
 
 ---
 
-## 4 · OCP NAMESPACES — ask your OCP / platform team
+### Email 2: To the Azure / Cloud Ops Team
 
-These drive the `sky1`, `sky2`, `sky3`, `can1`, `can2`, `can3` namespace nodes.
+**Subject:** Request for Azure App Gateway Service Principal & Resource Details for Canary Dashboard
 
-### Credentials needed
-| What | Where to get it |
-|---|---|
-| **OCP API server URLs** | `oc cluster-info` on INT1, INT2, SS clusters — gives `https://api.{cluster}.{domain}:6443` |
-| **Service Account token** (read-only) | `oc create sa canary-dashboard -n <namespace>` then `oc create token canary-dashboard -n <namespace>` |
-| **Namespace names** | Should be `skyplus-prod` / `skyplus-canary` (or whatever your NS names are — confirm with team) |
+Hi Cloud Ops Team,
 
-### Endpoints to poll
+The OCP Team (`IGA_Infra_OCP_L3`) is building a live integration for our `canary_final_v17` production dashboard. We need to connect to Azure App Gateway metrics to drive real-time health and throughput statuses for nodes `gw1`, `gw2`, and `gw3`.
 
-```
-# Pod health count per namespace — drives NS node health
-GET {api-server}/api/v1/namespaces/{namespace}/pods
-    Header: Authorization: Bearer {token}
-→ count items[].status.phase == "Running" vs "Pending"/"Failed"
+Could you please share the following details and create a read-only Service Principal for us?
 
-# Deployment rollout status (drives canary blink state)
-GET {api-server}/apis/apps/v1/namespaces/{namespace}/deployments
-→ fields: status.readyReplicas vs status.replicas
+**1. Service Principal Details:**
 
-# Resource usage (optional, via metrics-server)
-GET {api-server}/apis/metrics.k8s.io/v1beta1/namespaces/{namespace}/pods
-→ containers[].usage.cpu / memory
-```
+* **Client ID (App ID)**
+* **Client Secret**
+* **Tenant ID**
 
-**Or via Datadog** (you already have it): use Datadog's API to pull `kubernetes.pods.running` by `kube_namespace` tag — simpler than direct OCP API.
+(Please grant this Service Principal the `Reader` role scoped to the Resource Group hosting our App Gateways).
 
----
+**2. Azure Environment Identifiers:**
 
-## 5 · NAVITAIRE — ask your PSS / integration team
+* **Subscription ID**
+* **Resource Group Name:** The group holding App Gateways for IndiGo OCP.
+* **App Gateway Resource Names:** Names for the INT1, INT2, and SS/DR gateways.
 
-Drives the `nav` node health indicator.
+We will be polling the Azure Management API for backend health and throughput/error metrics every 60 seconds.
 
-| What to ask | Expected answer |
-|---|---|
-| Is there a health/ping endpoint? | e.g. `GET https://indigo-navitaire.internal/health` → `{"status":"UP"}` |
-| What auth does it need? | Basic auth / API key / mutual TLS |
-| Which environment URL for prod? | The internal VIP or hostname reachable from OCP |
-| Is canary routed to the same Navitaire or a UAT instance? | Confirm if `nav` node should show one or two health states |
+Thank you for your support,  
+**OCP Team (`IGA_Infra_OCP_L3`)**
 
 ---
 
-## How to wire it into the dashboard
+### Email 3: To the Red Hat / 3scale Admin Team
 
-Once you have the credentials, the integration is a lightweight polling layer. Here's the structure to add to `canary_final_v17.html`:
+**Subject:** Request for 3scale Admin API Token & Service IDs for Live Canary Dashboard Integration
 
-```javascript
-// Add inside the existing <script> block
+Hi 3scale Admin Team,
 
-const LIVE = {
-  enabled: false,          // flip to true once creds are confirmed
-  interval: 60_000,        // poll every 60 s
+The OCP Team (`IGA_Infra_OCP_L3`) is setting up live production polling for the `canary_final_v17` dashboard to monitor API Gateway throughput across nodes `sc1`, `sc2`, and `sc3`.
 
-  async fetchAll() {
-    const [akamai, gw, scale, ocp] = await Promise.allSettled([
-      this.akamai(),
-      this.azureGW(),
-      this.threeScale(),
-      this.ocp()
-    ]);
-    this.apply(akamai.value, gw.value, scale.value, ocp.value);
-  },
+Could you please provide the following details so we can integrate our proxy with the 3scale Admin API?
 
-  apply(ak, gw, sc, ocp) {
-    // Update pct object (drives slider + edge widths)
-    if (ak?.aemSplit)  { pct.sky = ak.aemSplit.sky; pct.can = ak.aemSplit.can; }
-    if (ak?.clusterSplit) { pct.int1 = ak.clusterSplit.int1; pct.int2 = ak.clusterSplit.int2; pct.ssd = ak.clusterSplit.ss; }
+**1. API Access Credentials:**
 
-    // Update node health colours
-    N.gw1.healthy = gw?.int1?.healthy;
-    N.gw2.healthy = gw?.int2?.healthy;
-    N.gw3.healthy = gw?.ss?.healthy;
-    N.sc1.rps = sc?.int1?.hits;
-    N.sc2.rps = sc?.int2?.hits;
-    N.sc3.rps = sc?.ss?.hits;
-    N.sky1.pods = ocp?.sky1; N.sky2.pods = ocp?.sky2; N.sky3.pods = ocp?.sky3;
-    N.can1.pods = ocp?.can1; N.can2.pods = ocp?.can2; N.can3.pods = ocp?.can3;
-  }
-};
+* **Admin API Access Token:** Created via *Account Settings → Tokens* with `Account Management API` and `Analytics` scopes.
+* **Admin Portal Host URL:** (e.g., `https://indigo-admin.3scale.net` or self-managed equivalent).
 
-if (LIVE.enabled) {
-  LIVE.fetchAll();
-  setInterval(() => LIVE.fetchAll(), LIVE.interval);
-}
-```
+**2. Service & Account Configurations:**
 
-Because all four APIs have CORS restrictions, **run a thin proxy** on a pod inside the cluster (or use a Datadog dashboard backend) rather than calling them directly from the browser.
+* **Service IDs:** Numeric `service_id`s for both Production and Canary API products.
+* **Account ID:** (If applicable for our self-managed deployment).
+
+We plan to poll service usage and proxy endpoints every 60 seconds to reflect traffic summary, RPS, and rate limit status on the live dashboard.
+
+Thanks & regards,  
+**OCP Team (`IGA_Infra_OCP_L3`)**
 
 ---
 
-## Summary checklist — exact things to ask
+### Email 4: To the OCP / Platform Team
 
-| # | Ask this person | Ask for this |
+**Subject:** Request for OCP API Endpoints & Service Account Tokens for Canary Dashboard Integration
+
+Hi Platform Team,
+
+To power the OCP Namespace nodes (`sky1-3`, `can1-3`) on our live `canary_final_v17` dashboard, the `IGA_Infra_OCP_L3` team needs read-only API access to our OCP clusters.
+
+Could you please assist by providing the following, or confirming if we should generate these using our L3 access?:
+
+**1. API Server Details & Service Accounts:**
+
+* **OCP API Server URLs:** For INT1, INT2, and SS clusters (e.g., `https://api.{cluster}.{domain}:6443`).
+* **Read-only Service Account Token:** Generated for `canary-dashboard` across the target namespaces.
+* **Namespace Confirmation:** Please confirm if target namespaces are `skyplus-prod` and `skyplus-canary`.
+
+(Alternatively, if preferred, let us know if we should pull these pod metrics via the Datadog API using `kubernetes.pods.running` tagged by `kube_namespace`).
+
+We will use this access to poll pod health states, running counts, and deployment rollout statuses.
+
+Best regards,  
+**OCP Team (`IGA_Infra_OCP_L3`)**
+
+---
+
+### Email 5: To the PSS / Integration Team
+
+**Subject:** Request for Navitaire Health Endpoint Details for Live Canary Dashboard Integration
+
+Hi Navitaire / Integration Team,
+
+The OCP Team (`IGA_Infra_OCP_L3`) is setting up live monitoring on our `canary_final_v17` dashboard to display real-time backend health for the Navitaire (`nav`) node.
+
+Could you please share the following details regarding the Navitaire live production setup?:
+
+1. **Health Endpoint URL:** The internal VIP or hostname reachable from OCP (e.g., `https://<navitaire-host>/health`).
+2. **Authentication Method:** Required auth details (e.g., API Key header, Basic Auth, or mTLS).
+3. **Environment/Target Routing:** Please confirm if the `nav` node should monitor a single backend health state or if canary traffic routes to a separate instance/UAT environment.
+
+This endpoint will be pinged periodically by our cluster proxy to display UP/DOWN status and latency on the canary dashboard.
+
+Thank you,  
+**OCP Team (`IGA_Infra_OCP_L3`)**
+
+---
+
+## Summary checklist
+
+| # | Send email to | Ask for |
 |---|---|---|
-| 1 | Akamai CDN ops | `.edgerc` file (Client ID, Secret, Access Token, Host) + GTM domain name + GTM property names for SkyPlus LB & Canary LB + CP codes for `goindigo.in` |
-| 2 | Akamai CDN ops | Property ID for `goindigo.in` / `6e.com` in Luna |
-| 3 | Azure / Cloud ops | App Gateway resource names for INT1, INT2, SS + Subscription ID + Resource Group name + Service Principal with Reader role (Client ID + Secret + Tenant ID) |
-| 4 | Red Hat / 3scale admin | Admin portal hostname + Access token (Account Mgmt + Analytics scope) + Service IDs for prod and canary APIs |
-| 5 | OCP platform team | API server URLs for INT1, INT2, SS + read-only SA token for `skyplus-prod` and `skyplus-canary` namespaces (or Datadog API key if pulling from DD) |
-| 6 | PSS / integration team | Navitaire health endpoint URL + auth method (API key / mTLS / basic) |
+| 1 | Akamai CDN ops | `.edgerc` (Client ID, Secret, Access Token, Host) + Property/Config ID + CP codes + GTM domain + GTM property names |
+| 2 | Azure / Cloud ops | Service Principal (Client ID, Secret, Tenant ID, Reader role) + Subscription ID + Resource Group + App Gateway names (INT1/INT2/SS) |
+| 3 | Red Hat / 3scale admin | Admin API token (Account Mgmt + Analytics) + Admin Portal host + Service IDs (prod/canary) + Account ID if needed |
+| 4 | OCP / Platform team | API server URLs (INT1/INT2/SS) + read-only SA token for `canary-dashboard` + namespace confirmation (`skyplus-prod` / `skyplus-canary`) — or Datadog alternative |
+| 5 | PSS / Integration team | Navitaire health URL + auth method + single vs separate canary/UAT routing |
+
+**Poll interval (all systems):** 60 seconds via cluster proxy (not direct browser calls — CORS).
 
 ---
 
-*Once items 1–6 are confirmed, the `LIVE` block above can be enabled and each `fetch*` method filled in with the exact URLs from this sheet.*
+*Once replies land, map values into `.env` from `.env.example` and enable live polling on the dashboard proxy.*
