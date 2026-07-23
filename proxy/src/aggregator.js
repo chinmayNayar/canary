@@ -6,6 +6,11 @@ const ocp=require('./clients/ocp');
 const navitaire=require('./clients/navitaire');
 
 function hc(s){if(s==='healthy')return'ok';if(s==='degraded')return'warn';if(s==='error')return'err';return'unknown';}
+function statusOf(val,errLabel,errors){
+  if(val) return 'live';
+  if((errors||[]).some(e=>String(e).toLowerCase().includes(String(errLabel).toLowerCase()))) return 'error';
+  return 'pending';
+}
 
 async function aggregate(){
   const errors=[];
@@ -22,9 +27,21 @@ async function aggregate(){
     safe('navitaire',           ()=>navitaire.getNavitaireHealth()),
   ]);
 
+  // Only emit numbers that came from upstream — no fake static defaults
   const pct={
-    sky: akSplit?.sky??90, can:akSplit?.can??10,
-    int1:akCluster?.int1??50, int2:akCluster?.int2??49, ss:akCluster?.ss??1,
+    sky: akSplit?.sky ?? null,
+    can: akSplit?.can ?? null,
+    int1: akCluster?.int1 ?? null,
+    int2: akCluster?.int2 ?? null,
+    ss: akCluster?.ss ?? null,
+  };
+
+  const sources={
+    akamai: (akSplit||akCluster||akEdge||akOrigin) ? 'live' : statusOf(null,'akamai',errors),
+    azure: statusOf(gwData,'azure',errors),
+    threescale: statusOf(scData,'3scale',errors),
+    ocp: statusOf(ocpData,'ocp',errors),
+    navitaire: statusOf(navData,'navitaire',errors),
   };
 
   const nodeHealth={
@@ -41,15 +58,15 @@ async function aggregate(){
 
   const nodeStats={
     akamai:{
-      'Auth':'✓ Connected',
-      'AEM Split':akSplit?`${pct.sky}% prod / ${pct.can}% canary`:'— paste GTM domain in .env',
-      'Cluster Split':akCluster?`INT1 ${pct.int1}% · INT2 ${pct.int2}% · SS ${pct.ss}%`:'— paste GTM domain in .env',
+      'API':'✓ Proxy connected',
+      'AEM Split':akSplit?`${pct.sky}% prod / ${pct.can}% canary`:'— waiting for GTM/live auth',
+      'Cluster Split':akCluster?`INT1 ${pct.int1}% · INT2 ${pct.int2}% · SS ${pct.ss}%`:'— waiting for GTM/live auth',
       'Edge RPS (prod)':akEdge?.prod?.rps!=null?`${akEdge.prod.rps} req/s`:'—',
       'Edge RPS (can)': akEdge?.canary?.rps!=null?`${akEdge.canary.rps} req/s`:'—',
       'CDN Offload':akEdge?.prod?.offload!=null?`${akEdge.prod.offload}%`:'—',
     },
-    aem_sky:{Traffic:`${pct.sky}%`,Health:akOrigin?.sky||'—'},
-    aem_can:{Traffic:`${pct.can}%`,Health:akOrigin?.can||'—'},
+    aem_sky:{Traffic:pct.sky!=null?`${pct.sky}%`:'—',Health:akOrigin?.sky||'—'},
+    aem_can:{Traffic:pct.can!=null?`${pct.can}%`:'—',Health:akOrigin?.can||'—'},
     gw1:gwData?.gw1?{Health:gwData.gw1.healthy?'✓ All up':'⚠ Check backends','KB/s':Math.round((gwData.gw1.throughput||0)/1000),'Failed':gwData.gw1.failedRequests??0,'Healthy Hosts':gwData.gw1.healthyHosts??0}:{Status:'pending Azure creds'},
     gw2:gwData?.gw2?{Health:gwData.gw2.healthy?'✓ All up':'⚠ Check backends','KB/s':Math.round((gwData.gw2.throughput||0)/1000),'Failed':gwData.gw2.failedRequests??0,'Healthy Hosts':gwData.gw2.healthyHosts??0}:{Status:'pending Azure creds'},
     gw3:gwData?.gw3?{Health:gwData.gw3.healthy?'✓ All up':'⚠ Check backends','KB/s':Math.round((gwData.gw3.throughput||0)/1000),'Failed':gwData.gw3.failedRequests??0,'Healthy Hosts':gwData.gw3.healthyHosts??0}:{Status:'pending Azure creds'},
@@ -65,6 +82,14 @@ async function aggregate(){
     nav:navData?{Status:navData.status,Latency:navData.latencyMs!=null?`${navData.latencyMs}ms`:'—',Consumers:'All 6 NS'}:{Status:'pending Navitaire URL'},
   };
 
-  return{ts:new Date().toISOString(),pct,nodeHealth,nodeStats,errors};
+  return{
+    ts:new Date().toISOString(),
+    pct,
+    sources,
+    nodeHealth,
+    nodeStats,
+    errors,
+    fromApi:true,
+  };
 }
 module.exports={aggregate};

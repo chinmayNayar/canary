@@ -900,7 +900,8 @@ setTimeout(()=>{litN.add('www');litN.add('akamai');},300);
 
 <!-- ════════════════════════════════════════════════════════════
      IndiGo Canary — LIVE MODE
-     Proxy: http://localhost:4000  |  Poll: 60s
+     Open via http://localhost:4000/  (served by proxy)
+     SSE + poll — auto-refreshes when backend data changes
      L = force re-poll   D = discovery panel
      ════════════════════════════════════════════════════════════ -->
 <style>
@@ -908,12 +909,27 @@ setTimeout(()=>{litN.add('www');litN.add('akamai');},300);
 #lbar{position:absolute;top:10px;left:50%;transform:translateX(-50%);z-index:30;
   display:flex;align-items:center;gap:0;
   background:rgba(4,6,13,.92);border:1px solid rgba(255,255,255,.06);
-  border-radius:11px;backdrop-filter:blur(14px);overflow:hidden}
+  border-radius:11px;backdrop-filter:blur(14px);overflow:hidden;
+  transition:box-shadow .35s ease,border-color .35s ease}
+#lbar.flash{border-color:rgba(16,185,129,.55);box-shadow:0 0 0 1px rgba(16,185,129,.25),0 0 24px rgba(16,185,129,.18)}
 .lbar-seg{padding:9px 18px;border-right:1px solid rgba(255,255,255,.05);display:flex;flex-direction:column;align-items:center;gap:2px}
 .lbar-seg:last-child{border-right:none}
 .lbar-label{font-size:7.5px;font-family:'JetBrains Mono',monospace;color:#1e3a5f;letter-spacing:1.2px;text-transform:uppercase}
 .lbar-val{font-size:12px;font-family:'JetBrains Mono',monospace;font-weight:600;color:#e2e8f0}
 .lbar-val.green{color:#10b981}.lbar-val.amber{color:#f59e0b}.lbar-val.red{color:#ef4444}
+
+/* connection strip */
+#conn{position:absolute;bottom:14px;left:50%;transform:translateX(-50%);z-index:30;
+  display:flex;align-items:center;gap:14px;padding:7px 16px;
+  background:rgba(4,6,13,.92);border:1px solid rgba(255,255,255,.07);
+  border-radius:999px;backdrop-filter:blur(12px);
+  font-family:'JetBrains Mono',monospace;font-size:9px;color:#64748b;letter-spacing:.4px}
+#conn .ck{color:#94a3b8} #conn .cv{color:#e2e8f0;font-weight:600}
+#conn.on .cv-link{color:#10b981} #conn.off .cv-link{color:#ef4444}
+#conn .pulse{width:7px;height:7px;border-radius:50%;background:#334155}
+#conn.on .pulse{background:#10b981;box-shadow:0 0 10px rgba(16,185,129,.8);animation:cpulse 1.6s ease-in-out infinite}
+#conn.off .pulse{background:#ef4444}
+@keyframes cpulse{0%,100%{opacity:1}50%{opacity:.45}}
 
 /* source pills */
 #spills{position:absolute;top:54px;left:50%;transform:translateX(-50%);z-index:30;display:flex;gap:5px}
@@ -954,11 +970,11 @@ setTimeout(()=>{litN.add('www');litN.add('akamai');},300);
 <div id="lbar">
   <div class="lbar-seg">
     <div class="lbar-label">AEM Split</div>
-    <div class="lbar-val"><span id="lb-sky">90</span>% prod / <span id="lb-can">10</span>% canary</div>
+    <div class="lbar-val"><span id="lb-sky">—</span>% prod / <span id="lb-can">—</span>% canary</div>
   </div>
   <div class="lbar-seg">
     <div class="lbar-label">Cluster Split</div>
-    <div class="lbar-val">INT1 <span id="lb-i1">50</span>% · INT2 <span id="lb-i2">49</span>% · SS <span id="lb-ss">1</span>%</div>
+    <div class="lbar-val">INT1 <span id="lb-i1">—</span>% · INT2 <span id="lb-i2">—</span>% · SS <span id="lb-ss">—</span>%</div>
   </div>
   <div class="lbar-seg">
     <div class="lbar-label">Edge RPS</div>
@@ -981,6 +997,16 @@ setTimeout(()=>{litN.add('www');litN.add('akamai');},300);
   <div class="sp pend" id="sp-3scale">● 3scale</div>
   <div class="sp pend" id="sp-ocp">● OCP</div>
   <div class="sp pend" id="sp-nav">● Navitaire</div>
+</div>
+
+<!-- CONNECTION STRIP — proves UI ↔ backend API link -->
+<div id="conn" class="off">
+  <div class="pulse"></div>
+  <span><span class="ck">API</span> <span class="cv cv-link" id="cv-link">CONNECTING…</span></span>
+  <span><span class="ck">endpoint</span> <span class="cv" id="cv-ep">—</span></span>
+  <span><span class="ck">fetches</span> <span class="cv" id="cv-fetches">0</span></span>
+  <span><span class="ck">backend polls</span> <span class="cv" id="cv-polls">0</span></span>
+  <span><span class="ck">mode</span> <span class="cv" id="cv-mode">—</span></span>
 </div>
 
 <!-- DISCOVERY PANEL -->
@@ -1020,15 +1046,22 @@ setTimeout(()=>{litN.add('www');litN.add('akamai');},300);
 <script>
 (function(){
 'use strict';
-var PROXY='http://localhost:4000';
-var POLL=60000;
+// Prefer same-origin when served by the proxy; fall back for file:// opens
+var PROXY = (location.protocol === 'http:' || location.protocol === 'https:')
+  ? location.origin
+  : 'http://localhost:4000';
+var UI_POLL_MS = 5000; // UI keeps calling /api/live so you always see fresh cache
+var lastHash = '';
+var fetchCount = 0;
+var connected = false;
+var transport = '—';
 
 // discovery helpers
 window.df=async function(path,outId){
   var el=document.getElementById(outId);
   if(!el)return;
   el.textContent='loading…';
-  try{var r=await fetch(PROXY+path);var j=await r.json();el.textContent=JSON.stringify(j,null,2);}
+  try{var r=await fetch(PROXY+path,{cache:'no-store'});var j=await r.json();el.textContent=JSON.stringify(j,null,2);}
   catch(e){el.textContent='ERROR: '+e.message;}
 };
 window.dp=async function(){
@@ -1037,12 +1070,11 @@ window.dp=async function(){
   df('/api/discover/gtm-properties?domain='+encodeURIComponent(dom),'o3');
 };
 
-// live state
 window.__liveHealth={};
 window.__liveStats={};
 window.__liveTs=null;
+window.__liveSources={};
 
-// badge
 function badge(text,col){
   var dot=document.getElementById('live-dot');
   var txt=document.getElementById('live-text');
@@ -1050,35 +1082,63 @@ function badge(text,col){
   if(txt)txt.textContent=text;
 }
 
-// top bar
+function setConn(ok, extra){
+  connected=!!ok;
+  var el=document.getElementById('conn');
+  if(el){el.className=ok?'on':'off';}
+  var link=document.getElementById('cv-link');
+  if(link)link.textContent=ok?'CONNECTED':'OFFLINE';
+  var ep=document.getElementById('cv-ep');
+  if(ep)ep.textContent=PROXY+'/api/live';
+  var f=document.getElementById('cv-fetches');
+  if(f)f.textContent=String(fetchCount);
+  if(extra && extra.pollCount!=null){
+    var p=document.getElementById('cv-polls');
+    if(p)p.textContent=String(extra.pollCount);
+  }
+  var m=document.getElementById('cv-mode');
+  if(m)m.textContent=transport;
+}
+
+function flashBar(){
+  var bar=document.getElementById('lbar');
+  if(!bar)return;
+  bar.classList.add('flash');
+  setTimeout(function(){bar.classList.remove('flash');},700);
+}
+
+function fmt(v){return v==null||v===''?'—':v;}
+
 function topbar(pct,nodeStats){
   function s(id,v){var e=document.getElementById(id);if(e)e.textContent=v;}
-  s('lb-sky',pct&&pct.sky!=null?pct.sky:90);
-  s('lb-can',pct&&pct.can!=null?pct.can:10);
-  s('lb-i1', pct&&pct.int1!=null?pct.int1:50);
-  s('lb-i2', pct&&pct.int2!=null?pct.int2:49);
-  s('lb-ss', pct&&pct.ss!=null?pct.ss:1);
+  s('lb-sky',fmt(pct&&pct.sky));
+  s('lb-can',fmt(pct&&pct.can));
+  s('lb-i1', fmt(pct&&pct.int1));
+  s('lb-i2', fmt(pct&&pct.int2));
+  s('lb-ss', fmt(pct&&pct.ss));
   var rps=nodeStats&&nodeStats.akamai&&nodeStats.akamai['Edge RPS (prod)'];
-  s('lb-rps',rps&&rps!=='—'?rps:'— (CP code: 1984356)');
+  s('lb-rps',rps&&rps!=='—'?rps:'—');
   s('lb-ts',window.__liveTs?new Date(window.__liveTs).toLocaleTimeString():'—');
 }
 
-// source pills
-function pills(errors,nh){
-  var e=(errors||[]).join(' ');
-  function p(id,ok,errKey){
+function pills(errors,nh,sources){
+  var e=(errors||[]).join(' ').toLowerCase();
+  var src=sources||{};
+  function p(id,key,okHint){
     var el=document.getElementById(id);if(!el)return;
-    el.className='sp '+(ok?'live':e.includes(errKey)?'fail':'pend');
+    var st=src[key];
+    if(st==='live'||okHint) el.className='sp live';
+    else if(st==='error'||e.includes(key)||e.includes(key==='threescale'?'3scale':key)) el.className='sp fail';
+    else el.className='sp pend';
   }
   var akOk=nh&&nh.aem_sky&&nh.aem_sky!=='unknown';
-  p('sp-akamai',akOk||(!e.includes('akamai')&&!!window.__liveTs),'akamai');
-  p('sp-azure', nh&&nh.gw1&&nh.gw1!=='unknown','azure');
-  p('sp-3scale',nh&&nh.sc1&&nh.sc1!=='unknown','3scale');
-  p('sp-ocp',   nh&&nh.sky1&&nh.sky1!=='unknown','ocp');
-  p('sp-nav',   nh&&nh.nav&&nh.nav!=='unknown','navitaire');
+  p('sp-akamai','akamai',akOk);
+  p('sp-azure','azure',nh&&nh.gw1&&nh.gw1!=='unknown');
+  p('sp-3scale','threescale',nh&&nh.sc1&&nh.sc1!=='unknown');
+  p('sp-ocp','ocp',nh&&nh.sky1&&nh.sky1!=='unknown');
+  p('sp-nav','navitaire',nh&&nh.nav&&nh.nav!=='unknown');
 }
 
-// sliders
 function sliders(pct){
   if(!pct)return;
   if(pct.sky!=null){var e=document.getElementById('sky-slider');if(e&&typeof onAemSlide==='function'){e.value=pct.sky;onAemSlide(pct.sky);}}
@@ -1088,7 +1148,6 @@ function sliders(pct){
   });
 }
 
-// patch showInfo to append live stats in green
 var _si=window.showInfo;
 window.showInfo=function(d){
   _si(d);
@@ -1096,7 +1155,7 @@ window.showInfo=function(d){
   if(!live||!Object.keys(live).length)return;
   var el=document.getElementById('ic-stats');if(!el)return;
   var div=document.createElement('div');div.style.cssText='height:1px;background:#0a1525;margin:7px 0';el.appendChild(div);
-  var lbl=document.createElement('div');lbl.style.cssText='font-size:8px;color:#10b981;font-family:JetBrains Mono,monospace;letter-spacing:1.2px;margin-bottom:5px;text-transform:uppercase';lbl.textContent='⬤ LIVE DATA';el.appendChild(lbl);
+  var lbl=document.createElement('div');lbl.style.cssText='font-size:8px;color:#10b981;font-family:JetBrains Mono,monospace;letter-spacing:1.2px;margin-bottom:5px;text-transform:uppercase';lbl.textContent='⬤ LIVE FROM API';el.appendChild(lbl);
   Object.entries(live).forEach(function(kv){
     var row=document.createElement('div');row.className='ic-stat';
     row.innerHTML='<span class="k">'+kv[0]+'</span><span class="v" style="color:#10b981">'+kv[1]+'</span>';
@@ -1104,7 +1163,6 @@ window.showInfo=function(d){
   });
 };
 
-// patch drawNodes to draw health rings
 var _dn=window.drawNodes;
 var RING={warn:'#f59e0b',err:'#ef4444'};
 window.drawNodes=function(){
@@ -1132,7 +1190,6 @@ window.drawNodes=function(){
   });
 };
 
-// light up full diagram immediately (live mode shows everything)
 function lightAll(){
   if(typeof litN==='undefined')return;
   ['www','akamai','aem_sky','aem_can','gw1','gw2','gw3',
@@ -1146,39 +1203,101 @@ function lightAll(){
 }
 setTimeout(lightAll,450);
 
-// poll
-var pollCount=0;
-async function fetchLive(){
+function applyLive(j, via){
+  if(!j||!j.ok||!j.data)throw new Error('Bad payload');
+  if(!j.data.fromApi) throw new Error('Payload not from API aggregator');
+  fetchCount++;
+  transport = via || transport;
+  var d=j.data;
+  var hash=JSON.stringify({ts:d.ts,pct:d.pct,errors:d.errors,sources:d.sources,nodeHealth:d.nodeHealth});
+  var changed = hash !== lastHash;
+  lastHash = hash;
+
+  sliders(d.pct);
+  window.__liveHealth=d.nodeHealth||{};
+  window.__liveStats=d.nodeStats||{};
+  window.__liveTs=d.ts;
+  window.__liveSources=d.sources||{};
+  topbar(d.pct,d.nodeStats);
+  pills(d.errors,d.nodeHealth,d.sources);
+  setConn(true,{pollCount:j.pollCount});
+  var en=(d.errors||[]).length;
+  var liveN=Object.values(d.sources||{}).filter(function(s){return s==='live';}).length;
+  badge('LIVE · API · '+new Date(d.ts).toLocaleTimeString()+(en?' · '+en+' warn':''), liveN?'#10b981':'#f59e0b');
+  lightAll();
+  if(changed) flashBar();
+  console.log('[IndiGo Live] '+via+' ← /api/live', {ts:d.ts, sources:d.sources, errors:d.errors, pollCount:j.pollCount});
+  return changed;
+}
+
+async function fetchLive(via){
   try{
-    var r=await fetch(PROXY+'/api/live',{signal:AbortSignal.timeout(15000)});
+    var r=await fetch(PROXY+'/api/live',{cache:'no-store',signal:AbortSignal.timeout(15000)});
     if(!r.ok)throw new Error('HTTP '+r.status);
     var j=await r.json();
-    if(!j.ok||!j.data)throw new Error('Bad payload');
-    var d=j.data;
-    sliders(d.pct);
-    window.__liveHealth=d.nodeHealth||{};
-    window.__liveStats=d.nodeStats||{};
-    window.__liveTs=d.ts;
-    pollCount++;
-    topbar(d.pct,d.nodeStats);
-    pills(d.errors,d.nodeHealth);
-    var en=(d.errors||[]).length;
-    badge('LIVE · '+new Date(d.ts).toLocaleTimeString()+(en?' · '+en+' pending':''),en>3?'#f59e0b':'#10b981');
-    lightAll();
+    applyLive(j, via||'poll');
   }catch(err){
     console.warn('[Live]',err.message);
-    badge('PROXY OFFLINE',err.message.includes('4000')?'#ef4444':'#f59e0b');
+    setConn(false);
+    badge('PROXY OFFLINE — start ./start.sh','#ef4444');
     document.querySelectorAll('.sp').forEach(function(p){p.className='sp fail';});
   }
 }
-fetchLive();
-setInterval(fetchLive,POLL);
+
+function startSSE(){
+  if(typeof EventSource==='undefined') return;
+  try{
+    var es=new EventSource(PROXY+'/api/stream');
+    es.addEventListener('hello',function(){
+      transport='SSE';
+      setConn(true);
+    });
+    es.addEventListener('live',function(ev){
+      try{
+        var j=JSON.parse(ev.data);
+        applyLive(j,'SSE');
+      }catch(e){ console.warn('[SSE parse]',e); }
+    });
+    es.onerror=function(){
+      // browser will retry; keep polling as backup
+      transport='poll (SSE retrying)';
+      setConn(connected);
+    };
+    window.__es=es;
+  }catch(e){
+    console.warn('[SSE]',e.message);
+  }
+}
+
+// Kick off: immediate fetch + SSE push + 5s backup poll
+setConn(false);
+document.getElementById('cv-ep').textContent=PROXY+'/api/live';
+fetchLive('boot');
+startSSE();
+setInterval(function(){ fetchLive('poll'); }, UI_POLL_MS);
+
+// Also ping /api/health every 10s so connection strip stays honest
+setInterval(async function(){
+  try{
+    var r=await fetch(PROXY+'/api/health',{cache:'no-store',signal:AbortSignal.timeout(5000)});
+    var j=await r.json();
+    if(j&&j.ok){
+      setConn(true,{pollCount:j.pollCount});
+    } else setConn(false);
+  }catch(_){ setConn(false); }
+},10000);
+
 document.addEventListener('keydown',function(e){
-  if(e.key==='l'||e.key==='L')fetchLive();
+  if(e.key==='l'||e.key==='L'){
+    fetch(PROXY+'/api/poll',{method:'POST',cache:'no-store'})
+      .then(function(){return fetchLive('force');})
+      .catch(function(){fetchLive('force');});
+  }
   if(e.key==='d'||e.key==='D')document.getElementById('disc').classList.toggle('on');
 });
-console.log('[IndiGo Live] Active → '+PROXY);
-console.log('[IndiGo Live] L=re-poll  D=discovery');
+
+console.log('[IndiGo Live] Bound to', PROXY);
+console.log('[IndiGo Live] L=force upstream poll  D=discovery');
 })();
 </script>
 
