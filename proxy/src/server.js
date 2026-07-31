@@ -6,6 +6,7 @@ const cors      = require('cors');
 const NodeCache = require('node-cache');
 const {aggregate} = require('./aggregator');
 const akamai      = require('./clients/akamai');
+const azure       = require('./clients/azure');
 
 const app   = express();
 const cache = new NodeCache({stdTTL:parseInt(process.env.CACHE_TTL_SECONDS||'55')});
@@ -151,6 +152,26 @@ app.post('/api/poll',async(req,res)=>{
   await poll();res.json({ok:true,data:cache.get('live'),pollCount,lastPollAt});
 });
 app.get('/api/verify-akamai',async(req,res)=>res.json(await akamai.verifyCredentials()));
+app.get('/api/verify-azure',async(req,res)=>res.json(await azure.verifyCredentials()));
+app.get('/api/discover/azure-gateways',async(req,res)=>{
+  try{
+    azure.resetDiscovery();
+    const appGws=await azure.listApplicationGateways();
+    const lbs=await azure.listLoadBalancers();
+    const mapped=await azure.resolveGatewayNames();
+    res.json({
+      ok:true,
+      applicationGateways:appGws,
+      loadBalancers:lbs,
+      mapped,
+      note:(appGws.gateways||[]).length
+        ?'Using Application Gateways'
+        :'No App Gateways — dashboard uses Azure Load Balancers (ARO/OCP).',
+    });
+  }catch(err){
+    res.status(500).json({ok:false,error:err.response?.data?.error?.message||err.message});
+  }
+});
 app.get('/api/discover/gtm-domains',async(req,res)=>res.json(await akamai.discoverGTMDomains()));
 app.get('/api/discover/gtm-properties',async(req,res)=>{
   const d=req.query.domain;

@@ -11,6 +11,36 @@ function statusOf(val,errLabel,errors){
   if((errors||[]).some(e=>String(e).toLowerCase().includes(String(errLabel).toLowerCase()))) return 'error';
   return 'pending';
 }
+function gwHealth(gw){
+  if(!gw) return 'unknown';
+  if(gw.error) return 'err';
+  return gw.healthy ? 'healthy' : 'degraded';
+}
+function gwStat(gw){
+  if(!gw) return {Status:'pending Azure creds'};
+  if(gw.error) return {Status:'⚠ Error',Detail:String(gw.error).slice(0,80),Name:gw.name||'—'};
+  const base={
+    Name:gw.name||'—',
+    Type:gw.kind==='loadBalancer'?'Azure LB':'App Gateway',
+    Health:gw.healthy?'✓ All up':'⚠ Check backends',
+  };
+  if(gw.kind==='loadBalancer'){
+    return {
+      ...base,
+      Backends:gw.healthyHosts??0,
+      'VIP Avail %':gw.vipAvailability??'—',
+      'DIP Avail %':gw.dipAvailability??'—',
+      'Bytes/min':gw.throughput??0,
+      Packets:gw.packetCount??0,
+    };
+  }
+  return {
+    ...base,
+    'KB/s':Math.round((gw.throughput||0)/1000),
+    Failed:gw.failedRequests??0,
+    'Healthy Hosts':gw.healthyHosts??0,
+  };
+}
 
 async function aggregate(){
   const errors=[];
@@ -36,19 +66,20 @@ async function aggregate(){
     ss: akCluster?.ss ?? null,
   };
 
+  const azureLive=[gwData?.gw1,gwData?.gw2,gwData?.gw3].some(g=>g&&!g.error);
   const sources={
     akamai: (akSplit||akCluster||akEdge||akOrigin) ? 'live' : statusOf(null,'akamai',errors),
-    azure: statusOf(gwData,'azure',errors),
+    azure: azureLive ? 'live' : statusOf(null,'azure',errors),
     threescale: statusOf(scData,'3scale',errors),
     ocp: statusOf(ocpData,'ocp',errors),
-    navitaire: statusOf(navData,'navitaire',errors),
+    navitaire: statusOf(navData && navData.status==='healthy', 'navitaire', errors),
   };
 
   const nodeHealth={
     aem_sky:hc(akOrigin?.sky||'unknown'), aem_can:hc(akOrigin?.can||'unknown'),
-    gw1:hc(gwData?.gw1?.healthy?'healthy':gwData?.gw1?'degraded':'unknown'),
-    gw2:hc(gwData?.gw2?.healthy?'healthy':gwData?.gw2?'degraded':'unknown'),
-    gw3:hc(gwData?.gw3?.healthy?'healthy':gwData?.gw3?'degraded':'unknown'),
+    gw1:hc(gwHealth(gwData?.gw1)),
+    gw2:hc(gwHealth(gwData?.gw2)),
+    gw3:hc(gwHealth(gwData?.gw3)),
     sc1:hc(scData?.sc1?'healthy':'unknown'), sc2:hc(scData?.sc2?'healthy':'unknown'), sc3:hc(scData?.sc3?'healthy':'unknown'),
     sky1:hc(ocpData?.sky1?.health||'unknown'), can1:hc(ocpData?.can1?.health||'unknown'),
     sky2:hc(ocpData?.sky2?.health||'unknown'), can2:hc(ocpData?.can2?.health||'unknown'),
@@ -67,9 +98,9 @@ async function aggregate(){
     },
     aem_sky:{Traffic:pct.sky!=null?`${pct.sky}%`:'—',Health:akOrigin?.sky||'—'},
     aem_can:{Traffic:pct.can!=null?`${pct.can}%`:'—',Health:akOrigin?.can||'—'},
-    gw1:gwData?.gw1?{Health:gwData.gw1.healthy?'✓ All up':'⚠ Check backends','KB/s':Math.round((gwData.gw1.throughput||0)/1000),'Failed':gwData.gw1.failedRequests??0,'Healthy Hosts':gwData.gw1.healthyHosts??0}:{Status:'pending Azure creds'},
-    gw2:gwData?.gw2?{Health:gwData.gw2.healthy?'✓ All up':'⚠ Check backends','KB/s':Math.round((gwData.gw2.throughput||0)/1000),'Failed':gwData.gw2.failedRequests??0,'Healthy Hosts':gwData.gw2.healthyHosts??0}:{Status:'pending Azure creds'},
-    gw3:gwData?.gw3?{Health:gwData.gw3.healthy?'✓ All up':'⚠ Check backends','KB/s':Math.round((gwData.gw3.throughput||0)/1000),'Failed':gwData.gw3.failedRequests??0,'Healthy Hosts':gwData.gw3.healthyHosts??0}:{Status:'pending Azure creds'},
+    gw1:gwStat(gwData?.gw1),
+    gw2:gwStat(gwData?.gw2),
+    gw3:gwStat(gwData?.gw3),
     sc1:scData?.sc1?{'Hits/hr':scData.sc1.hits,RPS:scData.sc1.rps,Endpoint:scData.sc1.endpoint||'—'}:{Status:'pending 3scale creds'},
     sc2:scData?.sc2?{'Hits/hr':scData.sc2.hits,RPS:scData.sc2.rps,Endpoint:scData.sc2.endpoint||'—'}:{Status:'pending 3scale creds'},
     sc3:scData?.sc3?{'Hits/hr':scData.sc3.hits,RPS:scData.sc3.rps,Endpoint:scData.sc3.endpoint||'—'}:{Status:'pending 3scale creds'},
@@ -86,6 +117,7 @@ async function aggregate(){
     ts:new Date().toISOString(),
     pct,
     sources,
+    azureMeta:gwData?._meta||null,
     nodeHealth,
     nodeStats,
     errors,
